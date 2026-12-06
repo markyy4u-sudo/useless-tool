@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<!--
+  File Fetch
+  Build: 2026-12-07.1
+  Hosted builds: check the footer in the UI, or view-source and look here.
+  Each time you push a change, bump the date/counter below AND in the
+  footer text near the bottom of <body> — keeping two spots in sync is a
+  deliberate tradeoff so the version is visible both in the rendered page
+  and in a raw source view without needing JS to run.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>File Fetch</title>
+<meta name="description" content="Fetch files or GitHub release assets straight into browser-side storage, with unzip and update checks.">
+<meta name="robots" content="noindex">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root {
+    --bg: #fafaf9;
+    --surface: #ffffff;
+    --border: #e4e2dd;
+    --text: #1c1b19;
+    --text-dim: #6b6862;
+    --accent: #3a6b5c;
+    --accent-dim: #e9f0ed;
+    --danger: #9a3b3b;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #171614;
+      --surface: #201f1c;
+      --border: #332f29;
+      --text: #ece9e3;
+      --text-dim: #948f86;
+      --accent: #6fae99;
+      --accent-dim: #22322c;
+      --danger: #d08080;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #171614;
+    --surface: #201f1c;
+    --border: #332f29;
+    --text: #ece9e3;
+    --text-dim: #948f86;
+    --accent: #6fae99;
+    --accent-dim: #22322c;
+    --danger: #d08080;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    display: flex;
+    flex-direction: column;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--surface);
+    z-index: 10;
+  }
+
+  header {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 5;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px;
+  }
+  .title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  h1 {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+  .path {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    overflow-x: auto;
+    white-space: nowrap;
+    padding-bottom: 2px;
+  }
+  .path button {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .path button:hover { color: var(--accent); }
+
+  main {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .toolbar button {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .toolbar button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .list {
+    padding: 4px 0 24px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .row:active { background: var(--accent-dim); }
+  .icon {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+  }
+  .row-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .row-name {
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-meta {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 1px;
+  }
+  .row-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .row-actions button {
+    background: none;
+    border: none;
+    font-size: 16px;
+    padding: 6px;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .row-actions button:hover { color: var(--text); }
+
+  .empty {
+    text-align: center;
+    padding: 60px 24px;
+    color: var(--text-dim);
+  }
+  .empty-icon { font-size: 36px; margin-bottom: 10px; }
+  .empty-title { font-size: 15px; color: var(--text); margin-bottom: 4px; }
+  .empty-sub { font-size: 13px; line-height: 1.5; }
+
+  .build-footer {
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-dim);
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    font-family: var(--mono);
+  }
+
+  /* modal sheet */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.4);
+    z-index: 20;
+    display: none;
+    align-items: flex-end;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet {
+    background: var(--surface);
+    width: 100%;
+    max-height: 85vh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    padding: 18px 18px calc(24px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--border);
+  }
+  .sheet h2 {
+    font-size: 16px;
+    margin: 0 0 14px;
+  }
+  .field {
+    margin-bottom: 12px;
+  }
+  .field label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 5px;
+  }
+  .field input[type=text], .field input[type=url] {
+    width: 100%;
+    padding: 10px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+  }
+  .tabs {
+    display: flex;
+    background: var(--bg);
+    border-radius: 8px;
+    padding: 3px;
+    margin-bottom: 14px;
+    border: 1px solid var(--border);
+  }
+  .tabs button {
+    flex: 1;
+    padding: 7px;
+    border: none;
+    background: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .tabs button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+  }
+  .toggle-row span { font-size: 14px; }
+  .hint {
+    font-size: 12px;
+    color: var(--text-dim);
+    line-height: 1.5;
+    margin: 6px 0 14px;
+  }
+  .sheet-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .sheet-actions button {
+    flex: 1;
+    padding: 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .sheet-actions button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .sheet-actions button:disabled { opacity: 0.5; }
+
+  .repo-check-row {
+    display: flex;
+    gap: 8px;
+    margin: 4px 0 2px;
+  }
+  .repo-check-row button {
+    flex: 1;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .release-list {
+    margin-top: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .release-item {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .release-item:last-child { border-bottom: none; }
+  .release-item.is-new { background: var(--accent-dim); }
+  .release-tag {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .release-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 4px;
+    padding: 1px 6px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .release-meta {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+  .release-name {
+    font-size: 13px;
+    margin-top: 3px;
+  }
+
+  .status {
+    margin-top: 14px;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--accent-dim);
+    font-size: 13px;
+  }
+  .status.error {
+    background: color-mix(in srgb, var(--danger) 12%, var(--bg));
+    color: var(--danger);
+  }
+  .progress-bar {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .progress-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    width: 0%;
+    transition: width 0.2s;
+  }
+
+  input[type=checkbox] {
+    width: 20px;
+    height: 20px;
+  }
+
+  ::-webkit-scrollbar { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-row">
+    <h1>File Fetch</h1>
+  </div>
+  <div class="path" id="pathBar"></div>
+</header>
+
+<div class="toolbar">
+  <button id="fetchBtn">＋ Fetch content</button>
+  <button id="folderBtn">New folder</button>
+</div>
+
+<main>
+  <div class="list" id="list"></div>
+  <div class="build-footer">File Fetch · build 2026-12-07.1 · running at <span id="originLabel"></span></div>
+</main>
+
+<div class="sheet-backdrop" id="fetchBackdrop">
+  <div class="sheet">
+    <h2>Fetch content</h2>
+    <div class="tabs">
+      <button id="tabUrl" class="active">URL</button>
+      <button id="tabRepo">GitHub repo</button>
+    </div>
+
+    <div id="paneUrl">
+      <div class="field">
+        <label>File URL</label>
+        <input type="url" id="urlInput" placeholder="https://example.com/file.zip" autocapitalize="off" autocorrect="off">
+      </div>
+    </div>
+
+    <div id="paneRepo" style="display:none">
+      <div class="field">
+        <label>Repository</label>
+        <input type="text" id="repoInput" placeholder="owner/repo" autocapitalize="off" autocorrect="off">
+      </div>
+      <div class="toggle-row">
+        <span>Download all .zip assets</span>
+        <input type="checkbox" id="allZipsToggle">
+      </div>
+      <div class="toggle-row" id="onlyNewRow" style="display:none">
+        <span>Only new assets (skip ones you've already grabbed)</span>
+        <input type="checkbox" id="onlyNewToggle" checked>
+      </div>
+      <div class="field" id="filterField">
+        <label>Asset name filter (optional)</label>
+        <input type="text" id="assetFilter" placeholder="e.g. ios, windows" autocapitalize="off" autocorrect="off">
+      </div>
+      <div class="repo-check-row">
+        <button type="button" id="checkUpdateBtn">Check for updates</button>
+        <button type="button" id="viewReleasesBtn">View recent releases</button>
+      </div>
+      <div id="updateResult" style="display:none"></div>
+    </div>
+
+    <div class="toggle-row">
+      <span>Unzip automatically</span>
+      <input type="checkbox" id="unzipToggle" checked>
+    </div>
+    <div class="hint" id="hintText">Downloads the file at this URL into the current folder.</div>
+
+    <div id="statusBox" style="display:none"></div>
+
+    <div class="sheet-actions">
+      <button id="cancelBtn">Cancel</button>
+      <button id="goBtn" class="primary">Fetch</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- storage layer (IndexedDB: path -> {type, name, blob?|childrenCount}) ----------
+  const DB_NAME = "filefetch";
+  const STORE = "nodes";
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) {
+          db.createObjectStore(STORE, { keyPath: "path" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return dbPromise;
+  }
+
+  async function dbGet(path) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const req = tx.objectStore(STORE).get(path);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function dbPut(node) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(node);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function dbDelete(path) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(path);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function dbAllKeys() {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const req = tx.objectStore(STORE).getAllKeys();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function joinPath(dir, name) {
+    return dir === "/" ? "/" + name : dir + "/" + name;
+  }
+
+  async function ensureRoot() {
+    const root = await dbGet("/");
+    if (!root) await dbPut({ path: "/", type: "dir", name: "" });
+  }
+
+  async function listDir(path) {
+    const keys = await dbAllKeys();
+    const prefix = path === "/" ? "/" : path + "/";
+    const children = [];
+    for (const k of keys) {
+      if (k === "/" || k === path) continue;
+      if (!k.startsWith(prefix)) continue;
+      const rest = k.slice(prefix.length);
+      if (rest.includes("/")) continue; // not a direct child
+      children.push(k);
+    }
+    const nodes = await Promise.all(children.map(dbGet));
+    nodes.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return nodes;
+  }
+
+  async function createFolder(parentPath, name) {
+    const path = joinPath(parentPath, name);
+    const existing = await dbGet(path);
+    if (existing) throw new Error(`"${name}" already exists here.`);
+    await dbPut({ path, type: "dir", name });
+  }
+
+  async function saveFile(parentPath, name, blob) {
+    let finalName = name;
+    let n = 1;
+    while (await dbGet(joinPath(parentPath, finalName))) {
+      const dot = name.lastIndexOf(".");
+      finalName = dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+      n++;
+    }
+    const path = joinPath(parentPath, finalName);
+    await dbPut({ path, type: "file", name: finalName, blob, size: blob.size });
+    return { path, name: finalName };
+  }
+
+  async function deleteRecursive(path) {
+    const keys = await dbAllKeys();
+    const prefix = path + "/";
+    for (const k of keys) {
+      if (k === path || k.startsWith(prefix)) await dbDelete(k);
+    }
+  }
+
+  async function renameNode(path, newName) {
+    const node = await dbGet(path);
+    const parent = path.slice(0, path.lastIndexOf("/")) || "/";
+    const newPath = joinPath(parent, newName);
+    if (await dbGet(newPath)) throw new Error(`"${newName}" already exists here.`);
+
+    if (node.type === "file") {
+      await dbPut({ ...node, path: newPath, name: newName });
+      await dbDelete(path);
+    } else {
+      // move the whole subtree
+      const keys = await dbAllKeys();
+      const prefix = path + "/";
+      const toMove = keys.filter(k => k === path || k.startsWith(prefix));
+      for (const k of toMove) {
+        const n = await dbGet(k);
+        const suffix = k === path ? "" : k.slice(path.length);
+        const movedPath = newPath + suffix;
+        await dbPut({ ...n, path: movedPath, name: suffix === "" ? newName : n.name });
+        await dbDelete(k);
+      }
+    }
+  }
+
+  async function unzipBlobInto(parentPath, zipName, blob) {
+    const zip = await JSZip.loadAsync(blob);
+    let folderName = zipName.replace(/\.zip$/i, "");
+    let n = 1;
+    while (await dbGet(joinPath(parentPath, folderName))) {
+      folderName = `${zipName.replace(/\.zip$/i, "")} (${n})`;
+      n++;
+    }
+    const rootPath = joinPath(parentPath, folderName);
+    await dbPut({ path: rootPath, type: "dir", name: folderName });
+
+    const entries = Object.values(zip.files);
+    for (const entry of entries) {
+      const relPath = entry.name.replace(/\/+$/, "");
+      if (!relPath) continue;
+      const fullPath = rootPath + "/" + relPath;
+      const parts = fullPath.split("/");
+      // ensure intermediate directories exist
+      let acc = rootPath;
+      for (let i = rootPath.split("/").length; i < parts.length - (entry.dir ? 0 : 1); i++) {
+        acc = acc + "/" + parts[i];
+        if (!(await dbGet(acc))) {
+          await dbPut({ path: acc, type: "dir", name: parts[i] });
+        }
+      }
+      if (entry.dir) {
+        if (!(await dbGet(fullPath))) {
+          await dbPut({ path: fullPath, type: "dir", name: parts[parts.length - 1] });
+        }
+      } else {
+        const content = await entry.async("blob");
+        await dbPut({ path: fullPath, type: "file", name: parts[parts.length - 1], blob: content, size: content.size });
+      }
+    }
+    return rootPath;
+  }
+
+  // ---------- fetch layer ----------
+  async function downloadFile(url, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+    const total = Number(res.headers.get("content-length")) || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      onProgress(received, total);
+    }
+    const blob = new Blob(chunks);
+    return blob;
+  }
+
+  async function githubLatestRelease(ownerRepo) {
+    const url = `https://api.github.com/repos/${ownerRepo}/releases/latest`;
+    const res = await fetch(url, { headers: { "Accept": "application/vnd.github+json" } });
+    if (!res.ok) throw new Error(`HTTP ${res.status} resolving ${ownerRepo} — check the repo name and that it has a published release.`);
+    return res.json();
+  }
+
+  async function githubListReleases(ownerRepo, perPage = 10) {
+    const url = `https://api.github.com/repos/${ownerRepo}/releases?per_page=${perPage}`;
+    const res = await fetch(url, { headers: { "Accept": "application/vnd.github+json" } });
+    if (!res.ok) throw new Error(`HTTP ${res.status} listing releases for ${ownerRepo}.`);
+    return res.json();
+  }
+
+  // ---------- "last seen release" tracking, stored alongside files in the same IndexedDB store ----------
+  function repoTrackKey(ownerRepo) {
+    return "__repo_track__/" + ownerRepo.toLowerCase();
+  }
+
+  async function getTrackedRelease(ownerRepo) {
+    const node = await dbGet(repoTrackKey(ownerRepo));
+    return node ? node.lastTag : null;
+  }
+
+  async function getDownloadedAssetIds(ownerRepo) {
+    const node = await dbGet(repoTrackKey(ownerRepo));
+    return node && Array.isArray(node.downloadedAssetIds) ? node.downloadedAssetIds : [];
+  }
+
+  async function setTrackedRelease(ownerRepo, tag) {
+    const existing = await dbGet(repoTrackKey(ownerRepo));
+    await dbPut({
+      path: repoTrackKey(ownerRepo),
+      type: "meta",
+      lastTag: tag,
+      checkedAt: Date.now(),
+      downloadedAssetIds: existing ? existing.downloadedAssetIds || [] : []
+    });
+  }
+
+  async function markAssetDownloaded(ownerRepo, assetId) {
+    const existing = await dbGet(repoTrackKey(ownerRepo));
+    const ids = existing && Array.isArray(existing.downloadedAssetIds) ? existing.downloadedAssetIds : [];
+    if (!ids.includes(assetId)) ids.push(assetId);
+    await dbPut({
+      path: repoTrackKey(ownerRepo),
+      type: "meta",
+      lastTag: existing ? existing.lastTag : null,
+      checkedAt: existing ? existing.checkedAt : Date.now(),
+      downloadedAssetIds: ids
+    });
+  }
+
+  function timeAgo(isoString) {
+    const diffMs = Date.now() - new Date(isoString).getTime();
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `${days}d ago`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months}mo ago`;
+    return `${Math.floor(months / 12)}y ago`;
+  }
+
+  // ---------- UI state ----------
+  let currentPath = "/";
+
+  const listEl = document.getElementById("list");
+  const pathBar = document.getElementById("pathBar");
+  const fetchBackdrop = document.getElementById("fetchBackdrop");
+  const statusBox = document.getElementById("statusBox");
+  const goBtn = document.getElementById("goBtn");
+  const cancelBtn = document.getElementById("cancelBtn");
+  const tabUrl = document.getElementById("tabUrl");
+  const tabRepo = document.getElementById("tabRepo");
+  const paneUrl = document.getElementById("paneUrl");
+  const paneRepo = document.getElementById("paneRepo");
+  const allZipsToggle = document.getElementById("allZipsToggle");
+  const onlyNewToggle = document.getElementById("onlyNewToggle");
+  const onlyNewRow = document.getElementById("onlyNewRow");
+  const filterField = document.getElementById("filterField");
+  const hintText = document.getElementById("hintText");
+  const checkUpdateBtn = document.getElementById("checkUpdateBtn");
+  const viewReleasesBtn = document.getElementById("viewReleasesBtn");
+  const updateResult = document.getElementById("updateResult");
+  const repoInput = document.getElementById("repoInput");
+
+  let activeTab = "url";
+
+  function renderPath() {
+    const parts = currentPath.split("/").filter(Boolean);
+    let html = `<button data-path="/">root</button>`;
+    let acc = "";
+    for (const p of parts) {
+      acc += "/" + p;
+      html += ` / <button data-path="${acc}">${escapeHtml(p)}</button>`;
+    }
+    pathBar.innerHTML = html;
+    pathBar.querySelectorAll("button").forEach(btn => {
+      btn.onclick = () => { currentPath = btn.dataset.path; render(); };
+    });
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  }
+
+  function humanSize(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B","KB","MB","GB"];
+    let i = 0, n = bytes;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+  }
+
+  function iconFor(node) {
+    if (node.type === "dir") return "📁";
+    const ext = (node.name.split(".").pop() || "").toLowerCase();
+    if (ext === "zip") return "🗜️";
+    if (["png","jpg","jpeg","gif","webp","heic"].includes(ext)) return "🖼️";
+    if (["mp4","mov","m4v"].includes(ext)) return "🎞️";
+    if (["mp3","wav","m4a"].includes(ext)) return "🎵";
+    if (["json","plist","xml","yml","yaml"].includes(ext)) return "🔧";
+    if (["txt","md"].includes(ext)) return "📄";
+    return "📦";
+  }
+
+  async function render() {
+    renderPath();
+    const nodes = await listDir(currentPath);
+    if (nodes.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">📭</div>
+          <div class="empty-title">Nothing here yet</div>
+          <div class="empty-sub">Tap "Fetch content" to download a file<br>or grab zip assets from a GitHub release.</div>
+        </div>`;
+      return;
+    }
+    listEl.innerHTML = "";
+    for (const node of nodes) {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `
+        <div class="icon">${iconFor(node)}</div>
+        <div class="row-main">
+          <div class="row-name">${escapeHtml(node.name)}</div>
+          <div class="row-meta">${node.type === "dir" ? "Folder" : humanSize(node.size)}</div>
+        </div>
+        <div class="row-actions">
+          ${node.type === "file" && node.name.toLowerCase().endsWith(".zip") ? `<button data-action="unzip" title="Unzip here">🗜️</button>` : ""}
+          ${node.type === "file" ? `<button data-action="download" title="Save / Share">⬇️</button>` : ""}
+          <button data-action="rename" title="Rename">✎</button>
+          <button data-action="delete" title="Delete">🗑</button>
+        </div>`;
+
+      row.querySelector(".row-main").onclick = () => {
+        if (node.type === "dir") { currentPath = node.path; render(); }
+        else previewOrDownload(node);
+      };
+      row.querySelector('[data-action="delete"]').onclick = async (e) => {
+        e.stopPropagation();
+        if (confirm(`Delete "${node.name}"? This can't be undone.`)) {
+          await deleteRecursive(node.path);
+          render();
+        }
+      };
+      row.querySelector('[data-action="rename"]').onclick = async (e) => {
+        e.stopPropagation();
+        const newName = prompt("New name:", node.name);
+        if (newName && newName !== node.name) {
+          try { await renameNode(node.path, newName); render(); }
+          catch (err) { alert(err.message); }
+        }
+      };
+      const unzipBtn = row.querySelector('[data-action="unzip"]');
+      if (unzipBtn) {
+        unzipBtn.onclick = async (e) => {
+          e.stopPropagation();
+          await unzipBlobInto(currentPath, node.name, node.blob);
+          render();
+        };
+      }
+      const dlBtn = row.querySelector('[data-action="download"]');
+      if (dlBtn) {
+        dlBtn.onclick = (e) => { e.stopPropagation(); previewOrDownload(node); };
+      }
+      listEl.appendChild(row);
+    }
+  }
+
+  function previewOrDownload(node) {
+    const url = URL.createObjectURL(node.blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = node.name;
+    a.target = "_blank";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  // ---------- fetch sheet ----------
+  document.getElementById("fetchBtn").onclick = () => {
+    statusBox.style.display = "none";
+    statusBox.innerHTML = "";
+    updateResult.style.display = "none";
+    updateResult.innerHTML = "";
+    goBtn.disabled = false;
+    fetchBackdrop.classList.add("open");
+  };
+  cancelBtn.onclick = () => fetchBackdrop.classList.remove("open");
+  fetchBackdrop.onclick = (e) => { if (e.target === fetchBackdrop) fetchBackdrop.classList.remove("open"); };
+
+  tabUrl.onclick = () => { activeTab = "url"; tabUrl.classList.add("active"); tabRepo.classList.remove("active"); paneUrl.style.display = ""; paneRepo.style.display = "none"; updateHint(); };
+  tabRepo.onclick = () => { activeTab = "repo"; tabRepo.classList.add("active"); tabUrl.classList.remove("active"); paneUrl.style.display = "none"; paneRepo.style.display = ""; updateHint(); };
+  allZipsToggle.onchange = updateHint;
+  onlyNewToggle.onchange = updateHint;
+
+  function updateHint() {
+    if (activeTab === "url") {
+      hintText.textContent = "Downloads the file at this URL into the current folder.";
+      return;
+    }
+    filterField.style.display = allZipsToggle.checked ? "none" : "";
+    onlyNewRow.style.display = allZipsToggle.checked ? "" : "none";
+    hintText.textContent = allZipsToggle.checked
+      ? (onlyNewToggle.checked
+          ? "Downloads .zip assets from the latest release you haven't already grabbed — skips ones you have."
+          : "Downloads every .zip asset in the latest release, including ones you already have.")
+      : "Looks up the latest release via the public GitHub API. Leave the filter blank to grab the first asset listed.";
+  }
+  updateHint();
+
+  function showUpdateResult(html) {
+    updateResult.style.display = "";
+    updateResult.innerHTML = html;
+  }
+
+  checkUpdateBtn.onclick = async () => {
+    const repo = repoInput.value.trim();
+    if (!repo.includes("/")) { showUpdateResult(`<div class="status error">Enter a repo as owner/repo first.</div>`); return; }
+    checkUpdateBtn.disabled = true;
+    showUpdateResult(`<div class="status">Checking ${escapeHtml(repo)}…</div>`);
+    try {
+      const release = await githubLatestRelease(repo);
+      const lastSeen = await getTrackedRelease(repo);
+      const isNew = lastSeen !== null && lastSeen !== release.tag_name;
+      const neverChecked = lastSeen === null;
+
+      let msg;
+      if (neverChecked) {
+        msg = `First check — latest is <strong>${escapeHtml(release.tag_name)}</strong>, published ${timeAgo(release.published_at)}.`;
+      } else if (isNew) {
+        msg = `🔔 Updated! You last saw <strong>${escapeHtml(lastSeen)}</strong> — latest is now <strong>${escapeHtml(release.tag_name)}</strong> (${timeAgo(release.published_at)}).`;
+      } else {
+        msg = `You're up to date — latest is still <strong>${escapeHtml(release.tag_name)}</strong>, published ${timeAgo(release.published_at)}.`;
+      }
+      const assetCount = (release.assets || []).length;
+      showUpdateResult(`
+        <div class="status${isNew ? "" : ""}">
+          ${msg}
+          <div style="margin-top:6px; color: var(--text-dim)">${assetCount} asset${assetCount === 1 ? "" : "s"} in this release.</div>
+        </div>`);
+      await setTrackedRelease(repo, release.tag_name);
+    } catch (err) {
+      showUpdateResult(`<div class="status error">${escapeHtml(err.message)}</div>`);
+    } finally {
+      checkUpdateBtn.disabled = false;
+    }
+  };
+
+  viewReleasesBtn.onclick = async () => {
+    const repo = repoInput.value.trim();
+    if (!repo.includes("/")) { showUpdateResult(`<div class="status error">Enter a repo as owner/repo first.</div>`); return; }
+    viewReleasesBtn.disabled = true;
+    showUpdateResult(`<div class="status">Loading releases for ${escapeHtml(repo)}…</div>`);
+    try {
+      const releases = await githubListReleases(repo, 10);
+      const lastSeen = await getTrackedRelease(repo);
+      const downloadedIds = await getDownloadedAssetIds(repo);
+      if (releases.length === 0) {
+        showUpdateResult(`<div class="status">No published releases found for ${escapeHtml(repo)}.</div>`);
+        return;
+      }
+      const items = releases.map(r => {
+        const isNewRelease = lastSeen !== null && r.tag_name !== lastSeen &&
+                      new Date(r.published_at) > new Date(releases.find(x => x.tag_name === lastSeen)?.published_at || 0);
+        const assets = r.assets || [];
+        const assetRows = assets.map(a => {
+          const have = downloadedIds.includes(a.id);
+          return `<div class="release-meta" style="margin-top:3px">${have ? "✓" : "＋"} ${escapeHtml(a.name)}${have ? "" : ' <span style="color: var(--accent); font-weight:600">new</span>'}</div>`;
+        }).join("");
+        return `
+          <div class="release-item${isNewRelease ? " is-new" : ""}">
+            <span class="release-tag">${escapeHtml(r.tag_name)}</span>${isNewRelease ? '<span class="release-badge">New</span>' : ""}
+            <div class="release-meta">${timeAgo(r.published_at)} · ${assets.length} asset${assets.length === 1 ? "" : "s"}</div>
+            ${r.name && r.name !== r.tag_name ? `<div class="release-name">${escapeHtml(r.name)}</div>` : ""}
+            ${assetRows}
+          </div>`;
+      }).join("");
+      showUpdateResult(`<div class="release-list">${items}</div>`);
+    } catch (err) {
+      showUpdateResult(`<div class="status error">${escapeHtml(err.message)}</div>`);
+    } finally {
+      viewReleasesBtn.disabled = false;
+    }
+  };
+
+  document.getElementById("folderBtn").onclick = async () => {
+    const name = prompt("Folder name:");
+    if (!name) return;
+    try { await createFolder(currentPath, name); render(); }
+    catch (err) { alert(err.message); }
+  };
+
+  function showStatus(html, isError) {
+    statusBox.style.display = "";
+    statusBox.className = "status" + (isError ? " error" : "");
+    statusBox.innerHTML = html;
+  }
+
+  function progressHtml(label, loaded, total) {
+    const pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+    return `
+      <div>${label}</div>
+      <div class="progress-bar"><div class="progress-bar-fill" style="width:${pct ?? 0}%"></div></div>
+      <div style="margin-top:4px; color: var(--text-dim)">${humanSize(loaded)}${total ? " / " + humanSize(total) : ""}</div>`;
+  }
+
+  goBtn.onclick = async () => {
+    goBtn.disabled = true;
+    const unzip = document.getElementById("unzipToggle").checked;
+    try {
+      if (activeTab === "url") {
+        const url = document.getElementById("urlInput").value.trim();
+        if (!url) throw new Error("Enter a URL first.");
+        const name = decodeURIComponent(url.split("/").pop().split("?")[0]) || "download";
+        showStatus(progressHtml(`Downloading ${name}…`, 0, 0));
+        const blob = await downloadFile(url, (loaded, total) => showStatus(progressHtml(`Downloading ${name}…`, loaded, total)));
+        const saved = await saveFile(currentPath, name, blob);
+        if (unzip && saved.name.toLowerCase().endsWith(".zip")) {
+          showStatus(`Unzipping ${saved.name}…`);
+          await unzipBlobInto(currentPath, saved.name, blob);
+        }
+      } else {
+        const repo = document.getElementById("repoInput").value.trim();
+        if (!repo.includes("/")) throw new Error("Enter a repo as owner/repo.");
+        const allZips = allZipsToggle.checked;
+        const filter = document.getElementById("assetFilter").value.trim().toLowerCase();
+
+        showStatus(`Looking up latest release for ${repo}…`);
+        const release = await githubLatestRelease(repo);
+        if (!release.assets || release.assets.length === 0) {
+          throw new Error(`Latest release for ${repo} has no downloadable assets.`);
+        }
+        await setTrackedRelease(repo, release.tag_name);
+
+        let targets;
+        if (allZips) {
+          targets = release.assets.filter(a => a.name.toLowerCase().endsWith(".zip"));
+          if (targets.length === 0) throw new Error(`Latest release for ${repo} has no .zip assets.`);
+
+          if (onlyNewToggle.checked) {
+            const already = await getDownloadedAssetIds(repo);
+            const beforeCount = targets.length;
+            targets = targets.filter(a => !already.includes(a.id));
+            if (targets.length === 0) {
+              showStatus(`Already have all ${beforeCount} .zip asset${beforeCount === 1 ? "" : "s"} from this release — nothing new to download.`);
+              fetchBackdrop.classList.remove("open");
+              render();
+              return;
+            }
+          }
+        } else {
+          const match = filter
+            ? release.assets.find(a => a.name.toLowerCase().includes(filter))
+            : release.assets[0];
+          if (!match) throw new Error(`No asset matching "${filter}" in latest release.`);
+          targets = [match];
+        }
+
+        for (let i = 0; i < targets.length; i++) {
+          const asset = targets[i];
+          const label = `(${i + 1}/${targets.length}) ${asset.name}`;
+          showStatus(progressHtml(label, 0, asset.size));
+          const blob = await downloadFile(asset.browser_download_url, (loaded, total) =>
+            showStatus(progressHtml(label, loaded, total || asset.size))
+          );
+          const saved = await saveFile(currentPath, asset.name, blob);
+          if (unzip && saved.name.toLowerCase().endsWith(".zip")) {
+            showStatus(`Unzipping ${saved.name}…`);
+            await unzipBlobInto(currentPath, saved.name, blob);
+          }
+          await markAssetDownloaded(repo, asset.id);
+        }
+      }
+
+      fetchBackdrop.classList.remove("open");
+      render();
+    } catch (err) {
+      showStatus(escapeHtml(err.message), true);
+      goBtn.disabled = false;
+    }
+  };
+
+  // ---------- boot ----------
+  (async () => {
+    const originLabel = document.getElementById("originLabel");
+    if (originLabel) {
+      originLabel.textContent = location.protocol === "file:"
+        ? "local file (not hosted)"
+        : location.origin + location.pathname;
+    }
+    await ensureRoot();
+    render();
+  })();
+})();
+</script>
+</body>
+</html>

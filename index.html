@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Skin Mod Converter</title>
+<meta name="claude:search" content="Converts Android Unity skin mod ZIPs into iOS ZIPs inside the browser. Pick the files, convert, and save the results.">
+<style>
+:root{--bg:#eef1f7;--fg:#18203a;--box:#fff;--line:#b9c2da;--go:#3b4fd8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121728;--fg:#e8ebf7;--box:#1c2338;--line:#3b4668;--go:#6577f5;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121728;--fg:#e8ebf7;--box:#1c2338;--line:#3b4668;--go:#6577f5;color-scheme:dark}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:24px 16px}
+h1{font-size:2rem;line-height:1.1;margin:0 0 8px}
+label{display:block;margin:20px 0 6px;font-weight:600}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--box);color:var(--fg)}
+input[type=file]{border:2px dashed var(--line);padding:24px 12px}
+button{margin-top:14px;background:var(--go);border:0;color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 system-ui,sans-serif}
+</style>
+<main>
+<h1>Android skin mod to iOS</h1>
+<p>Your files stay on this device.</p>
+<label for="f">Mod ZIPs</label><input id="f" type="file" multiple>
+<label for="n">Skin name</label><input id="n" placeholder="Hayabusa_Kakashi">
+<button id="go">Convert</button>
+<div id="out"></div>
+<pre id="log" aria-live="polite"></pre>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), enc=new TextEncoder;
+const L1=b=>{let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode.apply(null,b.subarray(i,i+32768));return s};
+const SWAP={'5f26fc3129a78f73abb063d831f1b182':'1e47521cacd95ab7d22feb2afed22e90','f2f459222c9238e5954e6e42f2874ba6':'c51a95c1f896c430e497cc777a3c7df1','7b2a9984cf339e2f66d7322b293afc6b':'a587695b23aa646b1c0da24e6e8afd8c','7afdd53c75d2d48496b2e0c40f6d9cb2':'e24d664a82ff06ce4e3ecf02c2cd88ca','54365991e9faa3e501fa3fc103c11e63':'24cf76618809590d5cd8f602b6568b54'};
+const cat=a=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
+const num=(n,len,le)=>{const b=new Uint8Array(len);let v=BigInt(n);for(let i=0;i<len;i++){b[le?i:len-1-i]=Number(v&255n);v>>=8n}return b};
+const dv=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+const cstr=(b,i)=>{const j=b.indexOf(0,i);return[L1(b.subarray(i,j)),j+1]};
+const isCab=n=>n.startsWith('CAB')&&!n.includes('.');
+function lz4(s,n){const d=new Uint8Array(n);let i=0,o=0;
+ while(i<s.length){const t=s[i++];let l=t>>4,b;if(l==15)do{b=s[i++];l+=b}while(b==255);
+  d.set(s.subarray(i,i+l),o);i+=l;o+=l;if(i>=s.length)break;
+  const off=s[i]|s[i+1]<<8;i+=2;let m=(t&15)+4;if((t&15)==15)do{b=s[i++];m+=b}while(b==255);
+  while(m--){d[o]=d[o-off];o++}}
+ return d}
+function lzma(s,n){
+ let p=s[0];const lc=p%9;p=p/9|0;const lp=p%5,pb=p/5|0,out=new Uint8Array(n);
+ let pos=5,range=0xFFFFFFFF,code=0;for(let i=0;i<5;i++)code=(code*256+s[pos++])>>>0;
+ const P=k=>new Uint16Array(k).fill(1024);
+ const norm=()=>{if(range<16777216){range=(range*256)>>>0;code=(code*256+s[pos++])>>>0}};
+ const bit=(a,i)=>{norm();const v=a[i],bound=(range>>>11)*v;if(code<bound){range=bound;a[i]=v+((2048-v)>>5);return 0}range-=bound;code-=bound;a[i]=v-(v>>5);return 1};
+ const tree=(a,k,base=0)=>{let m=1;for(let i=0;i<k;i++)m=m*2+bit(a,base+m);return m-(1<<k)};
+ const rev=(a,base,k)=>{let m=1,r=0;for(let i=0;i<k;i++){const b=bit(a,base+m);m=m*2+b;r|=b<<i}return r};
+ const direct=k=>{let r=0;while(k--){norm();range>>>=1;let b=0;if(code>=range){code-=range;b=1}r=r*2+b}return r};
+ const Len=()=>({c:P(2),lo:P(128),mid:P(128),hi:P(256)});
+ const len=(l,ps)=>!bit(l.c,0)?tree(l.lo,3,ps*8):!bit(l.c,1)?8+tree(l.mid,3,ps*8):16+tree(l.hi,8);
+ const lit=P(768<<(lc+lp)),isMatch=P(192),isRep=P(12),g0=P(12),g1=P(12),g2=P(12),long0=P(192),slot=P(256),spec=P(115),align=P(16),ml=Len(),rl=Len();
+ let st=0,r0=0,r1=0,r2=0,r3=0,o=0;
+ while(o<n){const ps=o&((1<<pb)-1),s2=st*16+ps;
+  if(!bit(isMatch,s2)){const prev=o?out[o-1]:0,base=768*(((o&((1<<lp)-1))<<lc)+(prev>>(8-lc)));let sym=1;
+   if(st>=7){let mb=out[o-r0-1];while(sym<256){const m=mb>>7&1;mb<<=1;const b=bit(lit,base+((1+m)<<8)+sym);sym=sym*2+b;if(m!=b)break}}
+   while(sym<256)sym=sym*2+bit(lit,base+sym);
+   out[o++]=sym&255;st=st<4?0:st<10?st-3:st-6;continue}
+  let l;
+  if(bit(isRep,st)){
+   if(!bit(g0,st)){if(!bit(long0,s2)){st=st<7?9:11;out[o]=out[o-r0-1];o++;continue}}
+   else{let d;if(!bit(g1,st))d=r1;else{if(!bit(g2,st))d=r2;else{d=r3;r3=r2}r2=r1}r1=r0;r0=d}
+   l=len(rl,ps);st=st<7?8:11}
+  else{r3=r2;r2=r1;r1=r0;l=len(ml,ps);st=st<7?7:10;
+   const k=tree(slot,6,Math.min(l,3)*64);
+   if(k<4)r0=k;else{const nb=(k>>1)-1;r0=(2|(k&1))*2**nb;
+    if(k<14)r0+=rev(spec,r0-k,nb);else r0+=direct(nb-4)*16+rev(align,0,4)}
+   if(r0>=o)throw Error('bad LZMA data')}
+  for(l+=2;l--&&o<n;o++)out[o]=out[o-r0-1]}
+ return out}
+function unpack(c,n,f){const m=f&63;if(!m)return c;if(m==2||m==3)return lz4(c,n);if(m==1)return lzma(c,n);throw Error('unknown compression '+m)}
+function bundle(d){const v=dv(d);let i=cstr(d,0)[1];const ver=v.getUint32(i);i=cstr(d,cstr(d,i+4)[1])[1];
+ const cs=v.getUint32(i+8),us=v.getUint32(i+12),fl=v.getUint32(i+16);i+=20;if(ver>=7)i=(i+15)&~15;
+ let info;if(fl&128)info=d.subarray(d.length-cs);else{info=d.subarray(i,i+cs);i+=cs}if(fl&512)i=(i+15)&~15;
+ const b=unpack(info,us,fl),w=dv(b);let p=20;const blocks=[];
+ for(let k=w.getUint32(16);k--;p+=10){const u=w.getUint32(p),c=w.getUint32(p+4);blocks.push(unpack(d.subarray(i,i+c),u,w.getUint16(p+8)));i+=c}
+ const data=cat(blocks),files=[];let n=w.getUint32(p);p+=4;
+ while(n--){const o=Number(w.getBigInt64(p)),s=Number(w.getBigInt64(p+8));const[name,q]=cstr(b,p+20);p=q;files.push([name,data.slice(o,o+s)])}
+ return files}
+function table(d){const v=dv(d),ver=v.getUint32(8),off=v.getUint32(12);let i=cstr(d,20)[1]+5;
+ const I=()=>{const x=v.getInt32(i,true);i+=4;return x},types=[];
+ for(let k=I();k--;){const c=I();i+=3;if(c==114)i+=16;i+=16;const n=I(),s=I();i+=(ver>=19?32:24)*n+s;if(ver>=21){const x=I();i+=4*x}types.push(c)}
+ const objs=[];for(let k=I();k--;){i=(i+3)&~3;i+=8;objs.push({pos:i,st:v.getUint32(i,true),sz:v.getUint32(i+4,true),cls:types[v.getInt32(i+8,true)]});i+=12}
+ return{off,objs}}
+function paths(b){const hits=[...L1(b).matchAll(/assets\/[ -~]*?android[ -~]*?\.unity3d/g)].reverse();
+ for(const m of hits){const a=m.index-4;if(a<0)continue;const n=dv(b).getInt32(a,true);if(!(n>0&&n<300)||a+4+n>b.length)continue;
+  const s=enc.encode(L1(b.subarray(a+4,a+4+n)).replaceAll('/android/','/ios/'));
+  b=cat([b.subarray(0,a),num(s.length,4,true),s,new Uint8Array((4-s.length%4)%4),b.subarray(a+4+((n+3)&~3))])}
+ return b}
+function rebuild(d){const{off,objs}=table(d),head=d.slice(0,off),h=dv(head),parts=[];let len=0;
+ for(const o of objs.sort((a,b)=>a.st-b.st)){const pad=(8-len%8)%8;parts.push(new Uint8Array(pad));len+=pad;
+  let b=d.subarray(off+o.st,off+o.st+o.sz);if(o.cls==142)b=paths(b);
+  h.setUint32(o.pos,len,true);h.setUint32(o.pos+4,b.length,true);parts.push(b);len+=b.length}
+ h.setUint32(4,off+len);return cat([head,...parts])}
+function convert(raw){const pre=raw[0]==0?1:0,d=raw.subarray(pre);if(L1(d.subarray(0,7))!='UnityFS')throw Error('not a Unity bundle');
+ const files=bundle(d),warn=[];
+ for(const f of files){if(isCab(f[0])){let c=f[1];const at=cstr(c,dv(c).getUint32(8)>=22?48:20)[1],plat=dv(c).getInt32(at,true);
+   if(plat!=13&&plat!=9)throw Error('unexpected platform '+plat);dv(c).setInt32(at,9,true);
+   const s=L1(c);for(const[a,b]of Object.entries(SWAP))for(let i=s.indexOf(a);i>=0;i=s.indexOf(a,i+32))c.set(enc.encode(b),i);
+   for(const m of s.matchAll(/archive:\/cab-([0-9a-f]{32})\//g))if(!SWAP[m[1]]&&!Object.values(SWAP).includes(m[1]))warn.push('link to check cab-'+m[1]);
+   if(/assets\/[ -~]*?\/android\//.test(s))c=rebuild(c);
+   if(/assets\/[ -~]*?\/android\//.test(L1(c)))warn.push('android path left');f[1]=c}
+  for(const[a,b]of Object.entries(SWAP))f[0]=f[0].replaceAll(a,b)}
+ const blob=cat(files.map(f=>f[1]));let off=0;
+ const info=cat([new Uint8Array(16),num(1,4),num(blob.length,4),num(blob.length,4),num(64,2),num(files.length,4),...files.flatMap(([n,x])=>{const e=[num(off,8),num(x.length,8),num(isCab(n)?4:0,4),enc.encode(n+'\0')];off+=x.length;return e})]);
+ const head=cat([enc.encode('UnityFS\0'),num(7,4),enc.encode('5.x.x\x002019.4.33f1\0')]),pad=new Uint8Array((16-(head.length+20)%16)%16);
+ const total=head.length+20+pad.length+info.length+blob.length;
+ return{data:cat([raw.subarray(0,pre),head,num(total,8),num(info.length,4),num(info.length,4),num(64,4),pad,info,blob]),warn:[...new Set(warn)]}}
+function target(name){let p=name.split('/').filter(x=>x&&x!='.'&&x!='..').map(x=>x=='android'?'ios':x);
+ if(/^([a-z]|111|zzp\d+_[a-z])$/.test(p[0]))p=['Art','ios',...p];else if(['Audio','UI','Art'].includes(p[0])&&p.length>1&&p[1]!='ios')p=[p[0],'ios',...p.slice(1)];
+ return p.join('/')}
+let dl=null;window.claude?.use('downloads').then(x=>dl=x);
+async function save(blob,filename){try{if(dl)await dl.save({filename,data:blob});
+ else if(window.claude)$('log').textContent+='\nSaving is not available in this view.';
+ else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click()}}catch(e){$('log').textContent+='\nNot saved: '+(e.message||e.code)}}
+const packed=async b=>(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()).byteLength;
+$('go').onclick=async()=>{const log=$('log'),go=$('go');go.disabled=true;$('out').textContent='';log.textContent='Reading…';
+ try{const groups=[];
+  for(const f of $('f').files){const b=new Uint8Array(await f.arrayBuffer());if(L1(b.subarray(0,4))=='PK\x03\x04'||!groups.length)groups.push([b]);else groups.at(-1).push(b)}
+  if(!groups.length)throw Error('Choose the mod ZIPs first.');
+  const out=new Map,notes=[];let total=0,done=0,doc=0,fail=0,hero='';
+  for(const g of groups){const zip=await JSZip.loadAsync(cat(g),{checkCRC32:true});
+   for(const e of Object.values(zip.files)){const name=e.name,base=name.split('/').pop();
+    if(e.dir||name.includes('__MACOSX')||base.startsWith('.'))continue;total++;
+    if(/ \(1\)(\.\w+)?$/.test(name)){notes.push(base+': duplicate dropped');continue}
+    if(name.includes('Document/')||/^(BattleConfig\.unity3d|Document\.unity3d|BinaryPatchMD5\.xml|ExtralResConfig\.unity3d|mode_versions_build\.xml)$|^(LoadRes|InPackFile|LoadingDownloadRes|ResCheckConf|GameRes)/.test(base)){doc++;continue}
+    if(base=='Atlas_Hero_Head.unity3d'){notes.push(base+': left out');continue}
+    let data=await e.async('uint8array');if(!data.length)continue;
+    hero=hero||(base.match(/hero_([a-z0-9]+)_skin/i)||[])[1]||'';
+    let path=target(name);const z=path.match(/^(zzp\d+)_[^/]*$/);if(z&&hero)path=`Art/ios/${z[1]}_${hero[0].toLowerCase()}/${path}`;
+    if(out.has(path))continue;
+    if(name.endsWith('.unity3d'))try{const r=convert(data);data=r.data;done++;r.warn.forEach(w=>notes.push(base+': '+w))}catch(x){fail++;notes.push(base+': NOT converted, '+x.message)}
+    out.set(path,data);log.textContent='Converting… '+out.size;await new Promise(r=>setTimeout(r))}}
+  if(fail)throw Error(fail+' files not converted, so no ZIP was made.\n'+notes.join('\n'));
+  const parts=[[]];let used=0,all=0;const sizes=new Map;
+  for(const[n,d]of out){const s=await packed(d)+2*n.length+200;sizes.set(n,s);all+=s}
+  for(const n of out.keys()){if(all>3e7&&parts.at(-1).length&&used+sizes.get(n)>245e5){parts.push([]);used=0}parts.at(-1).push(n);used+=sizes.get(n)}
+  const stem=($('n').value.trim()||hero||'skin').replace(/[^\w.-]+/g,'_');
+  for(let i=0;i<parts.length;i++){const z=new JSZip;for(const n of parts[i])z.file(n,out.get(n),{createFolders:false});
+   const blob=await z.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:9}});
+   const file=`${stem}_ios${parts.length>1?'_part'+(i+1):''}.zip`,b=document.createElement('button');
+   b.textContent=`Save ${file} (${(blob.size/1e6).toFixed(1)} MB)`;b.onclick=()=>save(blob,file);$('out').append(b)}
+  log.textContent=[`Files in: ${total}, out: ${out.size}`,`Converted: ${done}, failed: ${fail}`,doc?`Document folder files left out: ${doc}`:'',...notes].filter(Boolean).join('\n')
+ }catch(x){log.textContent='Stopped: '+x.message}
+ go.disabled=false};
+</script>
